@@ -1,0 +1,56 @@
+---
+# bk: build the x86_64 AppImage of a v<upstream>-bk<N> tag with upstream's
+# CI-Linux and publish it as that tag's release, as
+# Sunshine_<upstream>-bk<N>_x86_64.AppImage (upstream's naming with the tag).
+name: bk AppImage
+permissions: {}
+
+on:
+  push:
+    tags:
+      - 'v*-bk*'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      upstream: ${{ steps.v.outputs.upstream }}
+      full: ${{ steps.v.outputs.full }}
+    steps:
+      - id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          full="${TAG#v}"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "upstream=${full%-bk*}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-linux.yml
+    with:
+      release_commit: ${{ github.sha }}
+      release_version: ${{ needs.version.outputs.upstream }}
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-Linux-AppImage-x86_64
+          path: artifacts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          UP: ${{ needs.version.outputs.upstream }}
+          FULL: ${{ needs.version.outputs.full }}
+        run: |
+          mv "artifacts/Sunshine_${UP}_x86_64.AppImage" "Sunshine_${FULL}_x86_64.AppImage"
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" \
+            --notes "Sunshine $UP with the bk patches on top (see the branch's commits)." \
+            "Sunshine_${FULL}_x86_64.AppImage"

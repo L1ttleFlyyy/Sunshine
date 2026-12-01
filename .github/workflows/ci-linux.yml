@@ -29,10 +29,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: AppImage-aarch64
-            EXTRA_ARGS: '--appimage-build'
-            arch: aarch64
-            runner: ubuntu-22.04-arm
           - name: AppImage-x86_64
             EXTRA_ARGS: '--appimage-build'
             arch: x86_64
