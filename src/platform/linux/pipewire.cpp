@@ -855,7 +855,17 @@ namespace pipewire {
       const static std::vector<int> kwin_version = get_running_kwin_version();
       const static bool negotiate_variable_rate = kwin_version.empty() || (kwin_version[0] == 5 || (kwin_version[0] == 6 && (kwin_version[1] < 7 || (kwin_version[1] == 7 && kwin_version[2] < 80))));
 
-      const AVRational fps = (negotiate_variable_rate ? AVRational {0, 1} : ::video::framerate_to_rational(config));
+      AVRational fps = (negotiate_variable_rate ? AVRational {0, 1} : ::video::framerate_to_rational(config));
+      // bk: BK_CAPTURE_VRR=1 asks KWin for variable rate (its screencast grid
+      // becomes 1 ms, so it records on damage) and skips Sunshine's pacing timer.
+      // With a fixed rate, KWin records on a grid at the output's refresh rate;
+      // a game limited to exactly that rate (DXVK maxFrameRate) keeps a constant
+      // phase to it, and when its frames land right at a grid tick, jitter makes
+      // KWin skip 3-10 ticks a second until a load screen or a reconnect moves
+      // the phase. Sunshine's own pacing timer would lock the same way.
+      if (std::getenv("BK_CAPTURE_VRR")) {
+        fps = AVRational {0, 1};
+      }
       if (fps.den != 1) {
         BOOST_LOG(info) << "[pipewire] Requested frame rate: "sv << fps.num << "/"sv << fps.den << ", approx. "sv << av_q2d(fps) << " fps"sv;
       } else if (fps.num == 0 && fps.den == 1) {
@@ -1018,7 +1028,7 @@ namespace pipewire {
       sleep_overshoot_logger.reset();
 
       // Check if pacing is required
-      bool pacing_required = pipewire.is_pacing_required(target_framerate, delay);
+      bool pacing_required = pipewire.is_pacing_required(target_framerate, delay) && !std::getenv("BK_CAPTURE_VRR");
 
       while (true) {
         // Check if PipeWire signaled a dead stream
