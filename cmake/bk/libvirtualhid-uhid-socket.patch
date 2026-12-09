@@ -1,0 +1,82 @@
+diff --git a/src/platform/linux/uhid_backend.cpp b/src/platform/linux/uhid_backend.cpp
+index b2e0a2c..0decb37 100644
+--- a/src/platform/linux/uhid_backend.cpp
++++ b/src/platform/linux/uhid_backend.cpp
+@@ -48,7 +48,9 @@
+ #include <poll.h>
+ #include <sys/ioctl.h>
+ #include <sys/socket.h>
++#include <sys/un.h>
+ #include <unistd.h>
++#include <cstdlib>
+ 
+ #if defined(LIBVIRTUALHID_HAVE_XTEST)
+   #include <X11/extensions/XTest.h>
+@@ -482,8 +484,46 @@ namespace lvh::detail {
+       return OperationStatus::failure(code, operation + ": " + errno_message(error));
+     }
+ 
++#if defined(__linux__)
++    // bk: with BK_UHID_SOCKET set, UHID goes through a relay at that path
++    // (an AF_UNIX SOCK_SEQPACKET socket, one struct uhid_event per message)
++    // instead of /dev/uhid, which the process then need not have.
++    const char *bk_uhid_socket() {
++      const char *path = std::getenv("BK_UHID_SOCKET");
++      return path != nullptr && *path != '\0' ? path : nullptr;
++    }
++
++    int bk_open_uhid(int flags) {
++      const char *path = bk_uhid_socket();
++      if (path == nullptr) {
++        return system_open(uhid_path, flags);
++      }
++      sockaddr_un address {};
++      address.sun_family = AF_UNIX;
++      if (std::strlen(path) >= sizeof(address.sun_path)) {
++        errno = ENAMETOOLONG;
++        return -1;
++      }
++      std::strcpy(address.sun_path, path);
++      const auto fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++      if (fd < 0) {
++        return -1;
++      }
++      if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0) {
++        const auto error = errno;
++        ::close(fd);
++        errno = error;
++        return -1;
++      }
++      return fd;
++    }
++#endif
++
+     bool can_access_uhid() {
+ #if defined(__linux__)
++      if (bk_uhid_socket() != nullptr) {
++        return true;
++      }
+       return system_access(uhid_path, R_OK | W_OK) == 0;
+ #else
+       return false;
+@@ -3569,7 +3609,10 @@ namespace lvh::detail {
+         }
+ 
+         const auto event_buffer = std::as_bytes(std::span {&event, 1U});
+-        const auto result = system_write(fd_, event_buffer);
++        // bk: send() with MSG_NOSIGNAL on the relay socket, so a gone relay is EPIPE, not SIGPIPE.
++        const auto result = bk_uhid_socket() != nullptr ?
++                              static_cast<std::ptrdiff_t>(::send(fd_, event_buffer.data(), event_buffer.size(), MSG_NOSIGNAL)) :
++                              system_write(fd_, event_buffer);
+         if (result < 0) {
+           return system_error_status(backend_failure, "failed to write UHID event", errno);
+         }
+@@ -3892,7 +3935,7 @@ namespace lvh::detail {
+       BackendGamepadCreationResult create_gamepad(DeviceId id, const CreateGamepadOptions &options) override {
+ #if defined(__linux__)
+         if (prefers_uhid_gamepad_profile(options.profile.gamepad_kind)) {
+-          const auto fd = system_open(uhid_path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
++          const auto fd = bk_open_uhid(O_RDWR | O_CLOEXEC | O_NONBLOCK);
+           if (fd >= 0) {
+             auto gamepad = std::make_unique<UhidGamepad>(fd);
+             if (const auto status = gamepad->create(id, options); status.ok()) {

@@ -68,6 +68,19 @@ elseif(UNIX)
 endif()
 
 # libvirtualhid
+# bk: BK_UHID_SOCKET (UHID through a relay socket instead of /dev/uhid), applied
+# to the submodule's checkout once; a patch that no longer applies stops here.
+if(NOT WIN32)
+    set(BK_UHID_PATCH "${CMAKE_SOURCE_DIR}/cmake/bk/libvirtualhid-uhid-socket.patch")
+    execute_process(COMMAND git apply --check --reverse "${BK_UHID_PATCH}"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/third-party/libvirtualhid"
+            RESULT_VARIABLE BK_UHID_APPLIED OUTPUT_QUIET ERROR_QUIET)
+    if(NOT BK_UHID_APPLIED EQUAL 0)
+        execute_process(COMMAND git apply "${BK_UHID_PATCH}"
+                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/third-party/libvirtualhid"
+                COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endif()
 add_subdirectory("${CMAKE_SOURCE_DIR}/third-party/libvirtualhid")
 list(APPEND SUNSHINE_EXTERNAL_LIBRARIES libvirtualhid::libvirtualhid)
 list(APPEND PLATFORM_TARGET_FILES
