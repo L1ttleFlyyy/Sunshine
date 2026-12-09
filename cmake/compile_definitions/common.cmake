@@ -70,15 +70,23 @@ endif()
 # libvirtualhid
 # bk: BK_UHID_SOCKET (UHID through a relay socket instead of /dev/uhid), applied
 # to the submodule's checkout once; a patch that no longer applies stops here.
+# patch(1), not git apply: in CI git apply skipped it silently (exit 0), and
+# the result is checked by its marker either way.
 if(NOT WIN32)
     set(BK_UHID_PATCH "${CMAKE_SOURCE_DIR}/cmake/bk/libvirtualhid-uhid-socket.patch")
-    execute_process(COMMAND git apply --check --reverse "${BK_UHID_PATCH}"
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/third-party/libvirtualhid"
-            RESULT_VARIABLE BK_UHID_APPLIED OUTPUT_QUIET ERROR_QUIET)
-    if(NOT BK_UHID_APPLIED EQUAL 0)
-        execute_process(COMMAND git apply "${BK_UHID_PATCH}"
+    set(BK_UHID_FILE "${CMAKE_SOURCE_DIR}/third-party/libvirtualhid/src/platform/linux/uhid_backend.cpp")
+    file(READ "${BK_UHID_FILE}" BK_UHID_SOURCE)
+    string(FIND "${BK_UHID_SOURCE}" "BK_UHID_SOCKET" BK_UHID_AT)
+    if(BK_UHID_AT EQUAL -1)
+        execute_process(COMMAND patch -p1 --forward --batch -i "${BK_UHID_PATCH}"
                 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/third-party/libvirtualhid"
                 COMMAND_ERROR_IS_FATAL ANY)
+        file(READ "${BK_UHID_FILE}" BK_UHID_SOURCE)
+        string(FIND "${BK_UHID_SOURCE}" "BK_UHID_SOCKET" BK_UHID_AT)
+        if(BK_UHID_AT EQUAL -1)
+            message(FATAL_ERROR "bk: ${BK_UHID_PATCH} did not apply")
+        endif()
+        message(STATUS "bk: applied ${BK_UHID_PATCH}")
     endif()
 endif()
 add_subdirectory("${CMAKE_SOURCE_DIR}/third-party/libvirtualhid")
